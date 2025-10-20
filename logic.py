@@ -112,7 +112,7 @@ def send_response(response):
 
 instance = LocalServiceDiscovery()
 attached = True
-service_name = instance.register_service("_homecast._tcp.local.", 8000, {
+service_name = instance.register_service("_homecast._tcp.local.", 54321, {
     'path': '/',
     'protocol': 'http',
 })
