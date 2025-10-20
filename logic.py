@@ -6,6 +6,7 @@ import random
 import requests
 import sys
 import json
+import traceback
 
 class MyListener(zeroconf.ServiceListener):    
     def __init__(self, rootObject: 'LocalServiceDiscovery'):
@@ -108,124 +109,68 @@ class LocalServiceDiscovery:
 def send_response(response):
     sys.stdout.write(json.dumps(response) + "\n")
     sys.stdout.flush()
-    
+
 instance = LocalServiceDiscovery()
 attached = True
 service_name = instance.register_service("_homecast._tcp.local.", 8000, {
     'path': '/',
     'protocol': 'http',
 })
-send_response({"registered_service": service_name})
+send_response({"status": "attached", "service": service_name})
 
 try:
-    for line in sys.stdin:
-        query = line.strip()
-        cmd = json.loads(query)
-        if cmd["action"] == "scan":
-            services = instance.retrieve_services("_homecast._tcp.local.")
-            send_response({"discovered_services": list(services.keys())})
-            
-        elif cmd["action"] == "detach" and attached:
-            instance.unregister_service(service_name)
-            attached = False
-            send_response({"status": "detached"})
-            
-        elif cmd["action"] == "attach" and not attached:
-            service_name = instance.register_service("_homecast._tcp.local.", 8000, {
-                'path': '/',
-                'protocol': 'http',
-            })
-            attached = True
-            send_response({"status": "attached", "service": service_name})
-            
-        elif cmd["action"] == "cache":
-            send_response({"cache": list(instance.services.keys())})
-            
-        elif cmd["action"] == "info":
-            svc = cmd.get("service")
-            info = instance.services.get(svc)
-            if info:
-                send_response({
-                    "service": svc,
-                    "addresses": info.parsed_addresses(),
-                    "port": info.port,
-                    "properties": {k.decode(): v.decode() for k, v in info.properties.items()}
+    while True:
+        try:
+            line = sys.stdin.readline()
+            if not line:
+                # EOF reached, break loop to clean up
+                break
+            query = line.strip()
+            cmd = json.loads(query)
+
+            if cmd["action"] == "scan":
+                services = instance.retrieve_services("_homecast._tcp.local.")
+                send_response({"discovered_services": list(services.keys())})
+
+            elif cmd["action"] == "detach" and attached:
+                instance.unregister_service(service_name)
+                attached = False
+                send_response({"status": "detached"})
+
+            elif cmd["action"] == "attach":
+                if attached:
+                    send_response({"error": "already attached"})
+                    continue
+                service_name = instance.register_service("_homecast._tcp.local.", 8000, {
+                    'path': '/',
+                    'protocol': 'http',
                 })
+                attached = True
+                send_response({"status": "attached", "service": service_name})
+
+            elif cmd["action"] == "cache":
+                send_response({"cache": list(instance.services.keys())})
+
+            elif cmd["action"] == "info":
+                svc = cmd.get("service")
+                info = instance.services.get(svc)
+                if info:
+                    send_response({
+                        "service": svc,
+                        "host": info.parsed_addresses()[0],
+                        "port": info.port,
+                        "properties": {k.decode(): v.decode() for k, v in info.properties.items()}
+                    })
+                else:
+                    send_response({"error": "service not found"})
             else:
-                send_response({"error": "service not found"})
-        else:
-            send_response({"error": "unknown command"})
+                send_response({"error": "unknown command"})
+        except Exception as e:
+            error_trace = traceback.format_exc()
+            send_response({"error": str(e), "traceback": error_trace})
 except KeyboardInterrupt:
     pass
 finally:
+    print("Shutting down service discovery...")
     instance.unregister_service(service_name)
     instance.close()
-
-# /////////////  for terminal testing only  /////////////////////      
-# # register a http service named homecast on port 8000
-# instance = LocalServiceDiscovery()
-# service_name = instance.register_service("_homecast._tcp.local.", 8000, {
-#     'path': '/',
-#     'protocol': 'http',
-# })
-# print(f"Registered service: {service_name}")
-
-# # keep lazy waiting until pressed control-c
-# manual = '''
-# Welcome to Local Service Discovery interactive console.
-# You can perform the following actions:
-# - Press enter to scan for services of type _homecast._tcp.local.
-# - Type `detach` to unregister the your device service.
-# - Type `attach` to register the your device service again.
-# - Type `cache` to see the currently cached services.
-# - Type `help` to see this manual again.
-# - Type a service name to get detailed info about that service.
-# - Press Ctrl-C to exit.
-# '''
-# attached = True
-# try:
-#     print(manual)
-#     while True:
-#         query_name = input('\n Enter command: ')
-#         match query_name.strip().lower():
-#             case "":
-#                 services = instance.retrieve_services("_homecast._tcp.local.")
-#                 print(f"Discovered {len(services)} services:")
-#                 for name in services:
-#                     print(f"- {name}")
-#             case "detach":
-#                 instance.unregister_service(f'{service_name}._homecast._tcp.local.')
-#                 attached = False
-#                 print("Service detached.")
-#             case "attach":
-#                 if attached:
-#                     print("Service is already attached.")
-#                     continue
-#                 attached = True
-#                 service_name = instance.register_service("_homecast._tcp.local.", 8000, {
-#                     'path': '/',
-#                     'protocol': 'http',
-#                 })
-#                 print(f"Service re-attached with name: {service_name}")
-#             case "cache":
-#                 print("Currently cached services:")
-#                 for name in instance.services:
-#                     print(f"- {name}")
-#             case "help":
-#                 print(manual)
-#             case other:
-#                 info = instance.services.get(other)
-#                 if info:
-#                     addresses = info.parsed_addresses()
-#                     print(f"Service {other} info:")
-#                     print(f"  Addresses: {addresses}")
-#                     print(f"  Port: {info.port}")
-#                     print(f"  Properties: {info.properties}")
-#                 else:
-#                     print(f"No info found for service {other}.")                                
-# except KeyboardInterrupt:
-#     print("\nExiting...")
-# finally:
-#     instance.unregister_service(service_name)
-#     instance.close()
-#     print("Service unregistered and Zeroconf closed.")
